@@ -1,6 +1,9 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { supabase } from './lib/supabase'
-import { fetchGeminiKey } from './lib/gemini'
+import { Hub } from 'aws-amplify/utils'
+import { getCurrentUser, fetchUserAttributes, signOut } from 'aws-amplify/auth'
+import './lib/amplify'
+import { listWatches, deleteWatch } from './lib/db'
+import { removePhoto } from './lib/photos'
 import AuthScreen from './components/AuthScreen'
 import Header from './components/Header'
 import Gallery from './components/Gallery'
@@ -10,8 +13,21 @@ import SettingsModal from './components/SettingsModal'
 import ConfirmModal from './components/ConfirmModal'
 import Toast from './components/Toast'
 
+// Returns { id, email } for the signed-in user, or null.
+async function loadCurrentUser() {
+  try {
+    const { userId, signInDetails } = await getCurrentUser()
+    let email = signInDetails?.loginId || ''
+    try { email = (await fetchUserAttributes()).email || email } catch { /* keep loginId */ }
+    return { id: userId, email }
+  } catch {
+    return null
+  }
+}
+
 export default function App() {
   const [user, setUser] = useState(null)
+  const [authChecked, setAuthChecked] = useState(false)
   const [watches, setWatches] = useState([])
   const [currentPage, setCurrentPage] = useState('collection')
   const [toast, setToast] = useState({ msg: '', type: 'ok', visible: false })
@@ -35,40 +51,32 @@ export default function App() {
 
   useEffect(() => () => clearTimeout(toastTimerRef.current), [])
 
-  // Auth listener — kept intentionally synchronous.
-  // Any async work (DB reads, token fetches) inside onAuthStateChange holds the
-  // Supabase auth lock for its entire duration, which deadlocks subsequent writes.
-  // Solution: set state only, let a separate useEffect react to the user change.
+  // Restore any saved session on load, then follow sign-in / sign-out events.
   useEffect(() => {
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (event, session) => {
-        if (event === 'SIGNED_OUT') {
-          setUser(null)
-          setWatches([])
-          localStorage.removeItem('gemini_api_key')
-          return
-        }
-        if (session?.user && (event === 'SIGNED_IN' || event === 'INITIAL_SESSION')) {
-          setUser(session.user)
-        }
+    let active = true
+    loadCurrentUser().then(u => {
+      if (!active) return
+      setUser(u)
+      setAuthChecked(true)
+    })
+    const stopListening = Hub.listen('auth', ({ payload }) => {
+      if (payload.event === 'signedIn') {
+        loadCurrentUser().then(u => { if (active) setUser(u) })
       }
-    )
-    return () => subscription.unsubscribe()
+      if (payload.event === 'signedOut' || payload.event === 'tokenRefresh_failure') {
+        setUser(null)
+        setWatches([])
+      }
+    })
+    return () => { active = false; stopListening() }
   }, [])
 
-  // Load watches + Gemini key whenever the logged-in user changes.
-  // Runs outside the auth lock so Supabase writes are never blocked.
+  // Load watches whenever the logged-in user changes.
   useEffect(() => {
     if (!user) return
-    fetchGeminiKey(user).then(keyOk => {
-      if (!keyOk) showToast('⚠ Gemini key not set in account metadata', 'error')
-    })
-    supabase
-      .from('watches').select('*').order('ts', { ascending: false })
-      .then(({ data, error }) => {
-        if (error) { showToast('Could not load your vault: ' + error.message, 'error'); return }
-        setWatches(data || [])
-      })
+    listWatches()
+      .then(setWatches)
+      .catch(e => showToast('Could not load your vault: ' + e.message, 'error'))
   }, [user?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Keyboard shortcut: Escape closes all modals
@@ -87,11 +95,8 @@ export default function App() {
   const handleSignOut = async () => {
     setUser(null)
     setWatches([])
-    Object.keys(localStorage)
-      .filter(k => k.startsWith('sb-'))
-      .forEach(k => localStorage.removeItem(k))
-    localStorage.removeItem('gemini_api_key')
-    try { await supabase.auth.signOut() } catch { /* local state already cleared */ }
+    localStorage.removeItem('gemini_api_key') // left over from the Supabase version
+    try { await signOut() } catch { /* local state already cleared */ }
   }
 
   const handleWatchAdded = useCallback((watch, targetList) => {
@@ -112,21 +117,26 @@ export default function App() {
   const handleDeleteConfirm = useCallback(async () => {
     const id = confirmDeleteId
     if (!id) return
-    const { error } = await supabase
-      .from('watches').delete().eq('id', id).eq('user_id', user.id)
-    if (error) { showToast('Delete failed: ' + error.message, 'error'); return }
+    const removed = watches.find(w => w.id === id)
+    try {
+      await deleteWatch(id)
+    } catch (e) {
+      showToast('Delete failed: ' + e.message, 'error')
+      return
+    }
+    removePhoto(removed?.image)
     setWatches(prev => prev.filter(w => w.id !== id))
     setConfirmDeleteId(null)
     if (profileWatchId === id) setProfileWatchId(null)
     showToast('Removed from vault')
-  }, [confirmDeleteId, user, profileWatchId, showToast])
+  }, [confirmDeleteId, watches, profileWatchId, showToast])
 
   const confirmWatch = watches.find(w => w.id === confirmDeleteId)
   const watchCount = watches.filter(w => w.list === currentPage).length
 
   return (
     <>
-      {!user && <AuthScreen />}
+      {authChecked && !user && <AuthScreen />}
 
       {user && (
         <>
@@ -162,7 +172,6 @@ export default function App() {
       <ProfileModal
         watchId={profileWatchId}
         watches={watches}
-        user={user}
         onClose={() => setProfileWatchId(null)}
         onDeleteRequest={handleDeleteRequest}
         onWatchUpdated={handleWatchUpdated}

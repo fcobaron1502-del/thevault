@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { searchWatchDataGrounded, normalizeSpecs } from '../lib/gemini'
 import { genId } from '../utils/imageUtils'
-import { dbUpsert } from '../lib/supabase'
+import { createWatch } from '../lib/db'
 
 export default function AddWatchModal({ open, onClose, currentPage, user, onWatchAdded }) {
   const [step, setStep]                 = useState(1)
@@ -32,7 +32,7 @@ export default function AddWatchModal({ open, onClose, currentPage, user, onWatc
     setSearching(true)
     try {
       // Grounded call — searches real-time web for specs, works for new releases too
-      const info = await searchWatchDataGrounded(query, user)
+      const info = await searchWatchDataGrounded(query)
       setPendingData(info)
       setStep(2)
 
@@ -61,8 +61,8 @@ export default function AddWatchModal({ open, onClose, currentPage, user, onWatc
       ts: Date.now(),
     }
     try {
-      await dbUpsert(watch, user.id)
-      onWatchAdded(watch, selectedList)
+      const saved = await createWatch(watch)
+      onWatchAdded(saved, selectedList)
       onClose()
     } catch (e) {
       setError('Save failed: ' + e.message)

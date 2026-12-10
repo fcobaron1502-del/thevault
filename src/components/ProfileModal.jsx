@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from 'react'
 import { searchWatchDataGrounded, normalizeSpecs } from '../lib/gemini'
 import { compressImage } from '../utils/imageUtils'
-import { dbUpsert } from '../lib/supabase'
+import { updateWatch } from '../lib/db'
+import { uploadPhoto, removePhoto, usePhotoUrl } from '../lib/photos'
 
 const SPEC_FIELDS = [
   ['Case Diameter',    'case_diameter'],
@@ -16,7 +17,7 @@ const SPEC_FIELDS = [
   ['Bracelet / Strap','bracelet'],
 ]
 
-export default function ProfileModal({ watchId, watches, user, onClose, onDeleteRequest, onWatchUpdated, showToast }) {
+export default function ProfileModal({ watchId, watches, onClose, onDeleteRequest, onWatchUpdated, showToast }) {
   const open  = !!watchId
   const watch = watches.find(w => w.id === watchId) || null
 
@@ -29,6 +30,7 @@ export default function ProfileModal({ watchId, watches, user, onClose, onDelete
   const [urlInput, setUrlInput]             = useState('')
   const fileInputRef  = useRef(null)
   const popoverRef    = useRef(null)
+  const imageSrc      = usePhotoUrl(watch?.image)
 
   // When watch changes, reset local state and fetch specs if needed
   useEffect(() => {
@@ -64,10 +66,9 @@ export default function ProfileModal({ watchId, watches, user, onClose, onDelete
     const query = `${w.brand} ${w.model} ${w.ref || ''}`.trim()
     try {
       // Grounded call — searches real-time web, handles new releases beyond training cutoff
-      const data    = await searchWatchDataGrounded(query, user)
-      const updated = { ...w, specs: normalizeSpecs(data) }
-      await dbUpsert(updated, user.id)
-      onWatchUpdated(updated)
+      const data  = await searchWatchDataGrounded(query)
+      const saved = await updateWatch({ ...w, specs: normalizeSpecs(data) })
+      onWatchUpdated(saved)
       setSpecsState('loaded')
     } catch {
       setSpecsState('error')
@@ -77,10 +78,8 @@ export default function ProfileModal({ watchId, watches, user, onClose, onDelete
   async function saveNotes() {
     if (!watch) return
     setSavingNotes(true)
-    const updated = { ...watch, notes }
     try {
-      await dbUpsert(updated, user.id)
-      onWatchUpdated(updated)
+      onWatchUpdated(await updateWatch({ ...watch, notes }))
       showToast('Notes saved ✓')
     } catch (e) {
       showToast('Save failed: ' + e.message, 'error')
@@ -91,10 +90,8 @@ export default function ProfileModal({ watchId, watches, user, onClose, onDelete
   async function moveToCollection() {
     if (!watch || watch.list !== 'wishlist') return
     setMoving(true)
-    const updated = { ...watch, list: 'collection' }
     try {
-      await dbUpsert(updated, user.id)
-      onWatchUpdated(updated)
+      onWatchUpdated(await updateWatch({ ...watch, list: 'collection' }))
       onClose()
       showToast('✓ Moved to Collection')
     } catch (e) {
@@ -105,22 +102,28 @@ export default function ProfileModal({ watchId, watches, user, onClose, onDelete
 
   async function setImageUrl() {
     if (!urlInput.trim() || !watch) return
-    const updated = { ...watch, image: urlInput.trim() }
-    await dbUpsert(updated, user.id)
-    onWatchUpdated(updated)
-    setUrlInput('')
-    setUrlPanelOpen(false)
-    setImgPopoverOpen(false)
+    const oldImage = watch.image
+    try {
+      onWatchUpdated(await updateWatch({ ...watch, image: urlInput.trim() }))
+      removePhoto(oldImage)
+      setUrlInput('')
+      setUrlPanelOpen(false)
+      setImgPopoverOpen(false)
+    } catch (err) {
+      showToast('Save failed: ' + err.message, 'error')
+    }
   }
 
   async function handleFileUpload(e) {
     const file = e.target.files?.[0]
+    e.target.value = '' // let the same file be picked again
     if (!file || !watch) return
+    const oldImage = watch.image
     try {
       const compressed = await compressImage(file)
-      const updated = { ...watch, image: compressed }
-      await dbUpsert(updated, user.id)
-      onWatchUpdated(updated)
+      const path = await uploadPhoto(watch.id, compressed)
+      onWatchUpdated(await updateWatch({ ...watch, image: path }))
+      removePhoto(oldImage)
       setImgPopoverOpen(false)
       showToast('Photo updated')
     } catch (err) {
@@ -161,8 +164,8 @@ export default function ProfileModal({ watchId, watches, user, onClose, onDelete
         <div className="profile-layout">
           {/* Image column */}
           <div className="profile-image-col">
-            {watch.image ? (
-              <img src={watch.image} alt={`${watch.brand} ${watch.model}`} onError={e => e.target.style.display = 'none'} />
+            {imageSrc ? (
+              <img key={imageSrc} src={imageSrc} alt={`${watch.brand} ${watch.model}`} onError={e => e.target.style.display = 'none'} />
             ) : (
               <div className="profile-image-placeholder">
                 <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" style={{ opacity: .25 }}>

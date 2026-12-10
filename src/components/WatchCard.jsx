@@ -1,11 +1,13 @@
 import { useState, useEffect, memo } from 'react'
+import { usePhotoUrl } from '../lib/photos'
 
 function WatchCard({ watch, index, onOpen, onDelete }) {
   const [imgFailed, setImgFailed] = useState(false)
+  const imageSrc = usePhotoUrl(watch.image)
   const meta = [watch.ref, watch.year, watch.dial].filter(Boolean).join(' · ')
 
   // Give a new image URL a fresh chance after a previous one failed
-  useEffect(() => { setImgFailed(false) }, [watch.image])
+  useEffect(() => { setImgFailed(false) }, [imageSrc])
 
   return (
     <div
@@ -14,10 +16,10 @@ function WatchCard({ watch, index, onOpen, onDelete }) {
       onClick={() => onOpen(watch.id)}
     >
       <div className="card-img-wrap">
-        {watch.image && !imgFailed ? (
+        {imageSrc && !imgFailed ? (
           <img
             className="card-img"
-            src={watch.image}
+            src={imageSrc}
             alt={`${watch.brand} ${watch.model}`}
             onError={() => setImgFailed(true)}
           />

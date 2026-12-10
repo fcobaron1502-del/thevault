@@ -3,3 +3,9 @@ dist
 .env
 .env.local
 .DS_Store
+
+# Amplify
+.amplify
+amplify_outputs*
+amplifyconfiguration*
+.npm

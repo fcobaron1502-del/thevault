@@ -2,78 +2,79 @@
 
 A personal watch-collection tracker. Catalogue your timepieces, keep a wishlist, and let AI fetch full technical specifications for any watch — including brand-new releases — via Google-grounded search.
 
-Built with **React 18 + Vite**, **Supabase** (auth + Postgres), and the **Gemini API** (grounded search for specs).
+Built with **React 18 + Vite** on **AWS Amplify Gen 2**:
 
-## Setup
+| Piece    | AWS service                         | Defined in                          |
+|----------|-------------------------------------|-------------------------------------|
+| Hosting  | Amplify Hosting (CI/CD + CDN)       | `amplify.yml`                       |
+| Auth     | Cognito (email + password, or a one-time code by email) | `amplify/auth/resource.ts` |
+| Database | DynamoDB via AppSync (`Watch` model) | `amplify/data/resource.ts`         |
+| Photos   | S3, private per user                | `amplify/storage/resource.ts`       |
+| AI specs | Lambda calling Gemini (key kept server-side) | `amplify/functions/watch-specs/` |
 
-1. **Install dependencies**
+Nothing pauses when idle: everything is pay-per-use, and a personal collection
+should stay within AWS's free tier or cost cents a month.
 
-   ```sh
-   npm install
-   ```
+## First deploy
 
-2. **Configure environment variables** — copy `.env.example` to `.env` and fill in your Supabase project values:
+You need an AWS account and a Gemini API key.
 
-   ```
-   VITE_SUPABASE_URL=https://your-project.supabase.co
-   VITE_SUPABASE_ANON_KEY=your-anon-key-here
-   ```
+1. **Connect the repo.** In the [Amplify console](https://console.aws.amazon.com/amplify/), choose
+   *Create new app → GitHub*, pick this repo and branch. Amplify reads `amplify.yml`, so
+   accept the detected build settings.
+2. **Add the Gemini key.** Before (or right after) the first build, open the app in the console →
+   *Hosting → Secrets → Manage secrets* and add `GEMINI_API_KEY`. If the first build ran
+   without it, redeploy once it's set.
+3. **Create your account** on the deployed site (Create Account → enter the 6-digit code from the email).
+4. **Turn on AI search for yourself.** Console → *Authentication → User management → Groups →
+   `gemini` → Add users*, add your account, then sign out and back in on the site. Only members
+   of `gemini` can run spec searches, so strangers who sign up can't spend your Gemini quota.
+5. **Bring your data over.** In the *old* Supabase/Vercel site: Settings → Export. In the new
+   site: Settings → Import. Photos stored inline by the old version are uploaded to S3 during import.
 
-   > These are required — the app throws on startup without them. When deploying (e.g. Vercel), set both variables in the project's environment settings.
+## Local development
 
-3. **Run**
+Needs AWS credentials on your machine (`aws configure` or `aws sso login`;
+see [Amplify's setup guide](https://docs.amplify.aws/react/start/account-setup/)).
 
-   ```sh
-   npm run dev      # local dev server
-   npm run build    # production build
-   npm run lint     # ESLint
-   ```
-
-## Supabase schema
-
-The app expects a `watches` table:
-
-| column    | type      | notes                          |
-|-----------|-----------|--------------------------------|
-| `id`      | `text`    | primary key, client-generated  |
-| `user_id` | `uuid`    | references `auth.users`        |
-| `brand`   | `text`    |                                |
-| `model`   | `text`    |                                |
-| `ref`     | `text`    | reference number               |
-| `year`    | `text`    |                                |
-| `dial`    | `text`    |                                |
-| `list`    | `text`    | `'collection'` or `'wishlist'` |
-| `image`   | `text`    | URL or data URI                |
-| `notes`   | `text`    |                                |
-| `specs`   | `jsonb`   | technical specifications       |
-| `ts`      | `bigint`  | added-at timestamp (ms)        |
-
-**Row Level Security must be enabled** — the anon key is public, so RLS is the only thing keeping collections private:
-
-```sql
-alter table watches enable row level security;
-
-create policy "Users manage own watches"
-  on watches for all
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
+```sh
+npm install
+npx ampx sandbox secret set GEMINI_API_KEY   # once per sandbox
+npx ampx sandbox                             # deploys a personal cloud backend, writes amplify_outputs.json, watches for changes
+npm run dev                                  # in a second terminal
 ```
 
-## Gemini API key
+`amplify_outputs.json` is generated and gitignored; the app won't build without it.
+Remember to add your sandbox user to the `gemini` group too (the sandbox has its own user pool).
 
-Each user's Gemini API key is stored in their Supabase auth `user_metadata` under `gemini_key`, e.g.:
-
-```sql
--- via Supabase dashboard: Authentication → Users → edit user metadata
-{ "gemini_key": "AIza..." }
+```sh
+npm run build    # production build
+npm run lint     # ESLint
 ```
 
-The app caches it in `localStorage` and sends it via the `x-goog-api-key` header, calling the Gemini API directly from the browser.
+## Data model
+
+`Watch` (one row per watch, visible only to its owner):
+
+| field   | type    | notes                                         |
+|---------|---------|-----------------------------------------------|
+| `id`    | ID      | client-generated                              |
+| `brand` | String  |                                               |
+| `model` | String  |                                               |
+| `ref`   | String  | reference number                              |
+| `year`  | String  |                                               |
+| `dial`  | String  |                                               |
+| `list`  | String  | `'collection'` or `'wishlist'`                |
+| `image` | String  | `https://…` URL, or an S3 path under `watch-photos/` |
+| `notes` | String  |                                               |
+| `specs` | JSON    | technical specifications                      |
+| `ts`    | Float   | added-at timestamp (ms)                       |
 
 ## Features
 
 - **Add a watch** — type brand + model; grounded Gemini search fills in the specs.
 - **Collection & Wishlist** — two lists, with one-click move from wishlist to collection.
-- **Photos** — upload from device (compressed client-side) or paste an image URL.
+- **Photos** — upload from device (compressed client-side, stored in S3) or paste an image URL.
 - **Notes** — personal notes per watch.
-- **Export / Import** — JSON backup and restore in Settings.
+- **Export / Import** — JSON backup and restore in Settings. Exported photo paths only
+  work in the same Amplify backend; pasted URLs work anywhere.

@@ -1,18 +1,11 @@
 import { useState } from 'react'
-import { fetchGeminiKey } from '../lib/gemini'
-import { supabase, dbUpsertMany } from '../lib/supabase'
+import { listWatches, upsertWatch } from '../lib/db'
+import { uploadPhoto } from '../lib/photos'
 import { genId } from '../utils/imageUtils'
 
 export default function SettingsModal({ open, onClose, user, watches, setWatches, showToast }) {
-  const [reloading, setReloading]       = useState(false)
   const [importStatus, setImportStatus] = useState(null)
-
-  async function reloadGeminiKey() {
-    setReloading(true)
-    const ok = await fetchGeminiKey(user)
-    showToast(ok ? '✓ Gemini key loaded' : '✗ Key not found in account', ok ? 'ok' : 'error')
-    setReloading(false)
-  }
+  const [importing, setImporting]       = useState(false)
 
   function exportWatches() {
     if (!watches.length) { showToast('No watches to export', 'error'); return }
@@ -25,49 +18,62 @@ export default function SettingsModal({ open, onClose, user, watches, setWatches
     URL.revokeObjectURL(url)
   }
 
+  // Also imports exports from the Supabase version: inline data-URI photos are
+  // uploaded to S3 on the way in.
   async function importWatches(e) {
-    const file = e.target.files?.[0]
-    if (!file) return
+    const input = e.target
+    const file  = input.files?.[0]
+    input.value = '' // let the same file be picked again
+    if (!file || importing || !user) return
     setImportStatus({ msg: 'Reading file…', type: 'neutral' })
 
-    const text = await file.text()
     let data
-    try { data = JSON.parse(text) }
+    try { data = JSON.parse(await file.text()) }
     catch { setImportStatus({ msg: '❌ Invalid file — must be a .json export from The Vault.', type: 'error' }); return }
 
     if (!Array.isArray(data) || !data.length) {
       setImportStatus({ msg: '❌ No watches found in file.', type: 'error' }); return
     }
 
-    setImportStatus({ msg: `Importing ${data.length} watches…`, type: 'neutral' })
-
-    const rows = data.map(w => ({
-      id:      w.id    || genId(),
-      brand:   w.brand || 'Unknown',
-      model:   w.model || 'Unknown',
-      ref:     w.ref   || '',
-      year:    w.year  || '',
-      dial:    w.dial  || '',
-      list:    w.list  || 'collection',
-      image:   w.image || '',
-      notes:   w.notes || '',
-      specs:   w.specs || null,
-      ts:      w.ts    || Date.now(),
-      user_id: user.id,
-    }))
-
-    try {
-      await dbUpsertMany(rows)
-      setImportStatus({ msg: `✓ Imported ${rows.length} watch${rows.length !== 1 ? 'es' : ''}.`, type: 'ok' })
-      const { data: fresh } = await supabase.from('watches').select('*').order('ts', { ascending: false })
-      if (fresh) setWatches(fresh)
-      setTimeout(onClose, 1500)
-    } catch (err) {
-      setImportStatus({ msg: '❌ Import failed: ' + err.message, type: 'error' })
+    setImporting(true)
+    let imported = 0
+    const failed = []
+    for (const [i, w] of data.entries()) {
+      setImportStatus({ msg: `Importing ${i + 1} of ${data.length}…`, type: 'neutral' })
+      const row = {
+        id:    w.id    || genId(),
+        brand: w.brand || 'Unknown',
+        model: w.model || 'Unknown',
+        ref:   w.ref   || '',
+        year:  w.year  || '',
+        dial:  w.dial  || '',
+        list:  w.list === 'wishlist' ? 'wishlist' : 'collection',
+        image: w.image || '',
+        notes: w.notes || '',
+        specs: w.specs || null,
+        ts:    Number(w.ts) || Date.now(),
+      }
+      try {
+        if (row.image.startsWith('data:')) row.image = await uploadPhoto(row.id, row.image)
+        await upsertWatch(row)
+        imported++
+      } catch (err) {
+        failed.push(`${row.brand} ${row.model}: ${err.message}`)
+      }
     }
 
-    // Reset file input
-    e.target.value = ''
+    try { setWatches(await listWatches()) } catch { /* the list refreshes on next sign-in */ }
+    setImporting(false)
+
+    if (failed.length) {
+      setImportStatus({
+        msg: `Imported ${imported} of ${data.length}. Failed: ${failed.join(' · ')}`,
+        type: 'error',
+      })
+      return
+    }
+    setImportStatus({ msg: `✓ Imported ${imported} watch${imported !== 1 ? 'es' : ''}.`, type: 'ok' })
+    setTimeout(onClose, 1500)
   }
 
   return (
@@ -86,24 +92,19 @@ export default function SettingsModal({ open, onClose, user, watches, setWatches
         </div>
 
         <div className="modal-body">
-          <div style={{ display:'flex', gap:'8px', marginBottom:'20px', paddingBottom:'20px', borderBottom:'1px solid var(--border)' }}>
-            <button className="btn-secondary" style={{ flex:1 }} onClick={reloadGeminiKey} disabled={reloading}>
-              {reloading ? '↺ Loading…' : '↺ Reload Gemini Key'}
-            </button>
-          </div>
-
           <div style={{ fontFamily:"'Cinzel',serif", fontSize:'9px', letterSpacing:'.4em', color:'var(--gold)', textTransform:'uppercase', marginBottom:'14px' }}>
             Data Migration
           </div>
           <div style={{ fontSize:'12px', color:'var(--text-dim)', lineHeight:'1.7', marginBottom:'14px' }}>
-            Export your watches to a JSON file, or import from a previous export.
+            Export your watches to a JSON file, or import from a previous export
+            (including one from the old Supabase version of The Vault).
           </div>
 
           <div style={{ display:'flex', gap:'8px' }}>
             <button className="btn-secondary" style={{ flex:1 }} onClick={exportWatches}>⬇ Export</button>
-            <label className="btn-secondary" style={{ flex:1, textAlign:'center', cursor:'pointer', position:'relative', overflow:'hidden' }}>
-              ⬆ Import
-              <input type="file" accept=".json" onChange={importWatches} style={{ position:'absolute', inset:0, opacity:0, cursor:'pointer', fontSize:0 }} />
+            <label className="btn-secondary" style={{ flex:1, textAlign:'center', cursor: importing ? 'wait' : 'pointer', position:'relative', overflow:'hidden' }}>
+              {importing ? 'Importing…' : '⬆ Import'}
+              <input type="file" accept=".json" onChange={importWatches} disabled={importing} style={{ position:'absolute', inset:0, opacity:0, cursor:'pointer', fontSize:0 }} />
             </label>
           </div>
 

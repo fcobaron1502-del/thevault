@@ -10,18 +10,25 @@
     "lint": "eslint src"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.49.4",
+    "aws-amplify": "^6.22.2",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
+    "@aws-amplify/backend": "^1.25.1",
+    "@aws-amplify/backend-cli": "^1.10.1",
     "@eslint/js": "^9.39.5",
+    "@types/node": "^22.20.8",
     "@types/react": "^18.3.1",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
+    "aws-cdk-lib": "^2.278.0",
+    "constructs": "^10.8.1",
     "eslint": "^9.39.5",
     "eslint-plugin-react": "^7.37.5",
     "eslint-plugin-react-hooks": "^7.1.1",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
     "vite": "^6.3.1"
   }
 }
