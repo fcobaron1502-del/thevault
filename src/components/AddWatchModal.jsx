@@ -1,186 +1,300 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useRef } from 'react'
+import { Sparkles, ArrowLeft, CircleAlert, PenLine, Search, Plus } from 'lucide-react'
+import Dialog from './ui/Dialog'
 import { searchWatchDataGrounded, normalizeSpecs } from '../lib/gemini'
 import { genId } from '../utils/imageUtils'
 import { createWatch } from '../lib/db'
 
-export default function AddWatchModal({ open, onClose, currentPage, user, onWatchAdded }) {
-  const [step, setStep]                 = useState(1)
-  const [query, setQuery]               = useState('')
-  const [selectedList, setSelectedList] = useState('collection')
-  const [pendingData, setPendingData]   = useState(null)
-  const [error, setError]               = useState('')
-  const [searching, setSearching]       = useState(false)
-  const [saving, setSaving]             = useState(false)
-  const inputRef = useRef(null)
+const PREVIEW_SPECS = [
+  ['Case', 'case_diameter'],
+  ['Movement', 'movement'],
+  ['Material', 'case_material'],
+  ['Water resistance', 'water_resistance'],
+]
+const LIST_LABEL = { collection: 'Collection', wishlist: 'Wishlist' }
+const EMPTY_MANUAL = { brand: '', model: '', ref: '', year: '' }
 
-  // Sync selectedList with currentPage when modal opens
-  useEffect(() => {
-    if (open) {
-      setSelectedList(currentPage)
-      setStep(1)
-      setQuery('')
-      setError('')
-      setPendingData(null)
-      setTimeout(() => inputRef.current?.focus(), 100)
-    }
-  }, [open, currentPage])
-
-  async function searchWatch() {
-    if (searching) return
-    if (!query.trim()) { setError('Please enter a watch name.'); return }
-    setError('')
-    setSearching(true)
-    try {
-      // Grounded call — searches real-time web for specs, works for new releases too
-      const info = await searchWatchDataGrounded(query)
-      setPendingData(info)
-      setStep(2)
-
-    } catch (err) {
-      setError(err.message || 'Search failed. Try again.')
-    }
-    setSearching(false)
-  }
-
-  async function confirmAdd() {
-    if (saving || !pendingData) return
-    if (!user) { setError('Not signed in — please refresh and try again.'); return }
-    setSaving(true)
-    const d = pendingData
-    const watch = {
-      id:    genId(),
-      brand: d.brand || 'Unknown',
-      model: d.model || 'Unknown',
-      ref:   d.ref   || '',
-      year:  d.year  || '',
-      dial:  d.dial  || '',
-      list:  selectedList,
-      image: '',
-      notes: '',
-      specs: normalizeSpecs(d),
-      ts: Date.now(),
-    }
-    try {
-      const saved = await createWatch(watch)
-      onWatchAdded(saved, selectedList)
-      onClose()
-    } catch (e) {
-      setError('Save failed: ' + e.message)
-    }
-    setSaving(false)
-  }
-
-  const previewMeta = pendingData
-    ? [pendingData.ref && `Ref. ${pendingData.ref}`, pendingData.case_diameter, pendingData.movement].filter(Boolean).join(' · ')
-    : ''
-
-  const confirmMsg = pendingData
-    ? `Found: ${pendingData.brand} ${pendingData.model}${pendingData.ref ? ` (${pendingData.ref})` : ''}. Add to your ${selectedList === 'wishlist' ? 'Wishlist' : 'Collection'}?`
-    : ''
-
-  if (!open) return null
-
+function ListPicker({ value, onChange }) {
   return (
-    <div className="modal-backdrop open" onClick={e => { if (e.target === e.currentTarget) onClose() }}>
-      <div className="modal-add" role="dialog" aria-modal="true" aria-label="Add watch">
-        <div className="modal-header">
-          <div>
-            <div className="modal-subtitle">Add to Vault</div>
-            <div className="modal-title">{step === 1 ? 'New Timepiece' : 'Confirm Watch'}</div>
-          </div>
-          <button className="close-btn" onClick={onClose}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
-            </svg>
+    <div className="field">
+      <span className="label" id="add-to-label">Add to</span>
+      <div className="segmented segmented-full" role="radiogroup" aria-labelledby="add-to-label">
+        {Object.entries(LIST_LABEL).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="radio"
+            className="segmented-option"
+            aria-checked={value === id}
+            onClick={() => onChange(id)}
+          >
+            {label}
           </button>
-        </div>
-
-        <div className="modal-body">
-          {error && <div className="error-msg">{error}</div>}
-
-          {/* Step 1: Search */}
-          {step === 1 && (
-            <>
-              <div className="form-group">
-                <label className="form-label">Watch Name</label>
-                <input
-                  ref={inputRef}
-                  className="form-input"
-                  placeholder="e.g. Rolex Submariner, Omega Speedmaster…"
-                  value={query}
-                  onChange={e => setQuery(e.target.value)}
-                  onKeyDown={e => e.key === 'Enter' && searchWatch()}
-                />
-                <div style={{ fontSize:'11px', color:'var(--text-dim)', marginTop:'6px', letterSpacing:'.05em' }}>
-                  Just type the brand and model — we'll find everything else.
-                </div>
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">Add to</label>
-                <div style={{ display:'flex', gap:'8px' }}>
-                  <button className={`list-toggle${selectedList === 'collection' ? ' active' : ''}`} onClick={() => setSelectedList('collection')}>
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                      <rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/>
-                      <rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/>
-                    </svg>
-                    Collection
-                  </button>
-                  <button className={`list-toggle${selectedList === 'wishlist' ? ' active' : ''}`} onClick={() => setSelectedList('wishlist')}>
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                      <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>
-                    </svg>
-                    Wishlist
-                  </button>
-                </div>
-              </div>
-
-              <div className="modal-footer">
-                <button className="btn-secondary" onClick={onClose}>Cancel</button>
-                <button className="btn-submit" onClick={searchWatch} disabled={searching}>
-                  {searching ? (
-                    <><div className="spinner" style={{ width:'13px', height:'13px', borderWidth:'2px' }} /> Searching…</>
-                  ) : (
-                    <><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg> Search Watch</>
-                  )}
-                </button>
-              </div>
-            </>
-          )}
-
-          {/* Step 2: Confirm */}
-          {step === 2 && pendingData && (
-            <>
-              <div style={{ display:'flex', gap:'16px', marginBottom:'20px', background:'var(--bg3)', border:'1px solid var(--border)', padding:'14px', borderRadius:'1px' }}>
-                <div style={{ flex:1, minWidth:0 }}>
-                  <div style={{ fontFamily:"'Cinzel',serif", fontSize:'9px', letterSpacing:'.35em', color:'var(--gold)', marginBottom:'4px' }}>
-                    {pendingData.brand}
-                  </div>
-                  <div style={{ fontFamily:"'Cormorant Garamond',serif", fontSize:'20px', color:'var(--cream)', lineHeight:'1.2', marginBottom:'6px' }}>
-                    {pendingData.model || query}
-                  </div>
-                  <div style={{ fontSize:'11px', color:'var(--text-dim)' }}>{previewMeta}</div>
-                </div>
-              </div>
-
-              <div style={{ fontSize:'12px', color:'var(--text-dim)', letterSpacing:'.05em', marginBottom:'16px' }}>
-                {confirmMsg}
-              </div>
-
-              <div className="modal-footer">
-                <button className="btn-secondary" onClick={() => { setStep(1); setError('') }}>← Back</button>
-                <button className="btn-submit" onClick={confirmAdd} disabled={saving}>
-                  {saving ? (
-                    <><div className="spinner" style={{ width:'13px', height:'13px', borderWidth:'2px' }} /> Saving…</>
-                  ) : (
-                    <><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="20 6 9 17 4 12"/></svg> Add to Vault</>
-                  )}
-                </button>
-              </div>
-            </>
-          )}
-        </div>
+        ))}
       </div>
     </div>
+  )
+}
+
+// Mounted fresh each time the dialog opens (see App), so state starts clean.
+export default function AddWatchModal({ open, onClose, currentPage, user, onWatchAdded }) {
+  const [mode, setMode]           = useState('search') // 'search' | 'preview' | 'manual'
+  const [list, setList]           = useState(currentPage)
+  const [query, setQuery]         = useState('')
+  const [queryError, setQueryError] = useState('')
+  const [searchError, setSearchError] = useState('')
+  const [found, setFound]         = useState(null)
+  const [manual, setManual]       = useState(EMPTY_MANUAL)
+  const [manualErrors, setManualErrors] = useState({})
+  const [busy, setBusy]           = useState(false)
+  const [saveError, setSaveError] = useState('')
+  const queryRef = useRef(null)
+  const brandRef = useRef(null)
+
+  async function search(e) {
+    e?.preventDefault()
+    if (busy) return
+    if (!query.trim()) { setQueryError('Enter a brand and model, for example “Omega Speedmaster”.'); queryRef.current?.focus(); return }
+    setQueryError(''); setSearchError('')
+    setBusy(true)
+    try {
+      setFound(await searchWatchDataGrounded(query.trim()))
+      setMode('preview')
+    } catch (err) {
+      setSearchError(err.message || 'Search failed.')
+    }
+    setBusy(false)
+  }
+
+  function switchToManual() {
+    const [brand = '', ...rest] = query.trim().split(/\s+/)
+    setManual({ ...EMPTY_MANUAL, brand, model: rest.join(' ') })
+    setManualErrors({})
+    setSaveError('')
+    setMode('manual')
+    setTimeout(() => brandRef.current?.focus(), 0)
+  }
+
+  async function save(watchFields) {
+    if (busy) return
+    if (!user) { setSaveError('You’ve been signed out. Refresh the page and sign in again.'); return }
+    setBusy(true); setSaveError('')
+    try {
+      const saved = await createWatch({
+        id: genId(), list, image: '', notes: '', ts: Date.now(), ...watchFields,
+      })
+      onWatchAdded(saved, list)
+      onClose()
+    } catch (err) {
+      setSaveError(`Couldn’t save the watch: ${err.message}`)
+      setBusy(false)
+    }
+  }
+
+  function addFound() {
+    const d = found
+    save({
+      brand: d.brand || 'Unknown', model: d.model || query.trim(),
+      ref: d.ref || '', year: d.year || '', dial: d.dial || '',
+      specs: normalizeSpecs(d),
+    })
+  }
+
+  function addManual(e) {
+    e.preventDefault()
+    const errors = {}
+    if (!manual.brand.trim()) errors.brand = 'Enter the brand.'
+    if (!manual.model.trim()) errors.model = 'Enter the model.'
+    setManualErrors(errors)
+    if (Object.keys(errors).length) {
+      document.getElementById(errors.brand ? 'manual-brand' : 'manual-model')?.focus()
+      return
+    }
+    save({
+      brand: manual.brand.trim(), model: manual.model.trim(),
+      ref: manual.ref.trim(), year: manual.year.trim(), dial: '',
+      specs: normalizeSpecs({}),
+    })
+  }
+
+  const setField = (k, v) => {
+    setManual(m => ({ ...m, [k]: v }))
+    if (manualErrors[k] && v.trim()) setManualErrors(errs => ({ ...errs, [k]: undefined }))
+  }
+
+  let title = 'Add a watch'
+  if (mode === 'preview') title = 'Is this the one?'
+  if (mode === 'manual') title = 'Enter the details'
+
+  let footer
+  if (mode === 'search') {
+    footer = (
+      <>
+        <button key="cancel" type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
+        <button key="find" type="submit" form="add-search" className="btn btn-primary" disabled={busy}>
+          {busy ? <><span className="spinner" aria-hidden="true" /> Searching…</> : <><Search size={18} aria-hidden="true" /> Find watch</>}
+        </button>
+      </>
+    )
+  } else if (mode === 'preview') {
+    footer = (
+      <>
+        <button key="back" type="button" className="btn btn-ghost" onClick={() => { setMode('search'); setSaveError('') }} disabled={busy}>
+          <ArrowLeft size={18} aria-hidden="true" /> Search again
+        </button>
+        <span className="spacer" />
+        <button key="add-found" type="button" className="btn btn-primary" onClick={addFound} disabled={busy} data-autofocus>
+          {busy ? <><span className="spinner" aria-hidden="true" /> Saving…</> : <><Plus size={18} aria-hidden="true" /> Add to {LIST_LABEL[list]}</>}
+        </button>
+      </>
+    )
+  } else {
+    footer = (
+      <>
+        <button key="back" type="button" className="btn btn-ghost" onClick={() => { setMode('search'); setSaveError('') }} disabled={busy}>
+          <ArrowLeft size={18} aria-hidden="true" /> Back
+        </button>
+        <span className="spacer" />
+        <button key="add-manual" type="submit" form="add-manual" className="btn btn-primary" disabled={busy}>
+          {busy ? <><span className="spinner" aria-hidden="true" /> Saving…</> : <><Plus size={18} aria-hidden="true" /> Add to {LIST_LABEL[list]}</>}
+        </button>
+      </>
+    )
+  }
+
+  return (
+    <Dialog open={open} onClose={onClose} size="md" eyebrow="New watch" title={title} footer={footer} initialFocusRef={queryRef}>
+      <div className="dialog-body">
+        {saveError && (
+          <div className="alert alert-error" role="alert"><CircleAlert size={18} aria-hidden="true" />{saveError}</div>
+        )}
+
+        {mode === 'search' && (
+          <form id="add-search" onSubmit={search} noValidate>
+            <div className="field">
+              <label className="label" htmlFor="add-query">Watch name</label>
+              <input
+                ref={queryRef}
+                id="add-query"
+                className="input"
+                placeholder="e.g. Rolex Submariner 124060"
+                autoComplete="off"
+                value={query}
+                onChange={e => { setQuery(e.target.value); setQueryError(''); setSearchError('') }}
+                aria-invalid={queryError ? 'true' : undefined}
+                aria-describedby="add-query-help"
+                readOnly={busy}
+              />
+              {queryError
+                ? <div id="add-query-help" className="field-error" role="alert"><CircleAlert size={16} aria-hidden="true" />{queryError}</div>
+                : <div id="add-query-help" className="helper">Brand and model are enough. Add the reference number for an exact match.</div>}
+            </div>
+
+            <div className="field">
+              <ListPicker value={list} onChange={setList} />
+            </div>
+
+            {busy && (
+              <div className="alert alert-info" role="status" style={{ marginTop: 'var(--space-5)', marginBottom: 0 }}>
+                <Sparkles size={18} aria-hidden="true" />
+                Searching the web for specifications. This usually takes 5 to 15 seconds.
+              </div>
+            )}
+
+            {searchError && (
+              <div className="alert alert-error" role="alert" style={{ marginTop: 'var(--space-5)', marginBottom: 0 }}>
+                <CircleAlert size={18} aria-hidden="true" />
+                <div>
+                  {searchError}
+                  <div style={{ marginTop: 'var(--space-2)' }}>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={switchToManual}>
+                      Enter details manually instead
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {!searchError && (
+              <div className="mode-switch">
+                <button type="button" className="btn-link" onClick={switchToManual} disabled={busy}>
+                  <PenLine size={16} aria-hidden="true" /> Enter details manually
+                </button>
+              </div>
+            )}
+          </form>
+        )}
+
+        {mode === 'preview' && found && (
+          <>
+            <div className="result">
+              <div className="eyebrow">{found.brand}</div>
+              <div className="result-title">{found.model || query}</div>
+              <div className="detail-meta">
+                {found.ref && found.ref !== '—' && <span className="pill">Ref. {found.ref}</span>}
+                {found.year && found.year !== '—' && <span className="pill">{found.year}</span>}
+                {found.dial && found.dial !== '—' && <span className="pill">{found.dial} dial</span>}
+              </div>
+              <dl className="specs">
+                {PREVIEW_SPECS.map(([label, key]) => (
+                  <div className="spec" key={key}>
+                    <dt>{label}</dt>
+                    <dd className={!found[key] || found[key] === '—' ? 'unknown' : undefined}>{found[key] && found[key] !== '—' ? found[key] : 'Unknown'}</dd>
+                  </div>
+                ))}
+              </dl>
+              {found.description && <p className="detail-desc">{found.description}</p>}
+            </div>
+            <div className="field" style={{ marginTop: 'var(--space-5)' }}>
+              <ListPicker value={list} onChange={setList} />
+            </div>
+            <p className="helper" style={{ marginTop: 'var(--space-4)' }}>
+              Something not right? You can edit every detail after adding it.
+            </p>
+          </>
+        )}
+
+        {mode === 'manual' && (
+          <form id="add-manual" onSubmit={addManual} noValidate>
+            <div className="edit-grid" style={{ marginTop: 0 }}>
+              <div className="field">
+                <label className="label" htmlFor="manual-brand">Brand</label>
+                <input
+                  ref={brandRef} id="manual-brand" className="input" autoComplete="off"
+                  value={manual.brand} onChange={e => setField('brand', e.target.value)}
+                  aria-invalid={manualErrors.brand ? 'true' : undefined}
+                  aria-describedby={manualErrors.brand ? 'manual-brand-err' : undefined}
+                />
+                {manualErrors.brand && <div id="manual-brand-err" className="field-error"><CircleAlert size={16} aria-hidden="true" />{manualErrors.brand}</div>}
+              </div>
+              <div className="field">
+                <label className="label" htmlFor="manual-model">Model</label>
+                <input
+                  id="manual-model" className="input" autoComplete="off"
+                  value={manual.model} onChange={e => setField('model', e.target.value)}
+                  aria-invalid={manualErrors.model ? 'true' : undefined}
+                  aria-describedby={manualErrors.model ? 'manual-model-err' : undefined}
+                />
+                {manualErrors.model && <div id="manual-model-err" className="field-error"><CircleAlert size={16} aria-hidden="true" />{manualErrors.model}</div>}
+              </div>
+              <div className="field">
+                <label className="label" htmlFor="manual-ref">Reference <span className="optional">(optional)</span></label>
+                <input id="manual-ref" className="input" autoComplete="off" value={manual.ref} onChange={e => setField('ref', e.target.value)} />
+              </div>
+              <div className="field">
+                <label className="label" htmlFor="manual-year">Year <span className="optional">(optional)</span></label>
+                <input id="manual-year" className="input" inputMode="numeric" autoComplete="off" value={manual.year} onChange={e => setField('year', e.target.value)} />
+              </div>
+            </div>
+            <div className="field" style={{ marginTop: 'var(--space-5)' }}>
+              <ListPicker value={list} onChange={setList} />
+            </div>
+            <p className="helper" style={{ marginTop: 'var(--space-4)' }}>
+              You can fill in specifications later, or fetch them with AI from the watch’s page.
+            </p>
+          </form>
+        )}
+      </div>
+    </Dialog>
   )
 }

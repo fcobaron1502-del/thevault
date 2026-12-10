@@ -1,9 +1,10 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { Hub } from 'aws-amplify/utils'
 import { getCurrentUser, fetchUserAttributes, signOut } from 'aws-amplify/auth'
 import './lib/amplify'
 import { listWatches, deleteWatch } from './lib/db'
 import { removePhoto } from './lib/photos'
+import { useTheme } from './lib/theme'
 import AuthScreen from './components/AuthScreen'
 import Header from './components/Header'
 import Gallery from './components/Gallery'
@@ -25,12 +26,17 @@ async function loadCurrentUser() {
   }
 }
 
+// The list being viewed lives in the URL (#wishlist), so back/forward and reloads keep it.
+const pageFromHash = () => (window.location.hash === '#wishlist' ? 'wishlist' : 'collection')
+
 export default function App() {
   const [user, setUser] = useState(null)
   const [authChecked, setAuthChecked] = useState(false)
   const [watches, setWatches] = useState([])
-  const [currentPage, setCurrentPage] = useState('collection')
+  const [loadState, setLoadState] = useState('idle') // 'idle' | 'loading' | 'ready' | 'error'
+  const [currentPage, setCurrentPage] = useState(pageFromHash)
   const [toast, setToast] = useState({ msg: '', type: 'ok', visible: false })
+  const [theme, setTheme] = useTheme()
 
   // Modal states
   const [addModalOpen, setAddModalOpen] = useState(false)
@@ -40,16 +46,31 @@ export default function App() {
 
   const toastTimerRef = useRef(null)
 
+  // Confirmations disappear quickly; errors stay long enough to read.
   const showToast = useCallback((msg, type = 'ok') => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
     setToast({ msg, type, visible: true })
     toastTimerRef.current = setTimeout(
       () => setToast(t => ({ ...t, visible: false })),
-      3000
+      type === 'error' ? 7000 : 3500
     )
   }, [])
 
   useEffect(() => () => clearTimeout(toastTimerRef.current), [])
+
+  useEffect(() => {
+    const onHash = () => setCurrentPage(pageFromHash())
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+
+  const changePage = useCallback(page => {
+    if (page === pageFromHash()) return
+    window.location.hash = page === 'wishlist' ? 'wishlist' : ''
+    if (page === 'collection') window.history.replaceState(null, '', window.location.pathname + window.location.search)
+    setCurrentPage(page)
+    window.scrollTo({ top: 0 })
+  }, [])
 
   // Restore any saved session on load, then follow sign-in / sign-out events.
   useEffect(() => {
@@ -66,53 +87,50 @@ export default function App() {
       if (payload.event === 'signedOut' || payload.event === 'tokenRefresh_failure') {
         setUser(null)
         setWatches([])
+        setLoadState('idle')
       }
     })
     return () => { active = false; stopListening() }
   }, [])
 
-  // Load watches whenever the logged-in user changes.
-  useEffect(() => {
-    if (!user) return
+  const fetchWatches = useCallback(() => {
     listWatches()
-      .then(setWatches)
-      .catch(e => showToast('Could not load your vault: ' + e.message, 'error'))
+      .then(list => { setWatches(list); setLoadState('ready') })
+      .catch(e => { setLoadState('error'); showToast(`Couldn’t load your vault: ${e.message}`, 'error') })
+  }, [showToast])
+
+  const retryLoad = useCallback(() => {
+    setLoadState('loading')
+    fetchWatches()
+  }, [fetchWatches])
+
+  // Load watches whenever the logged-in user changes ('idle' renders as loading).
+  useEffect(() => {
+    if (user) fetchWatches()
   }, [user?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Keyboard shortcut: Escape closes all modals
-  useEffect(() => {
-    const onKey = e => {
-      if (e.key !== 'Escape') return
-      setAddModalOpen(false)
-      setProfileWatchId(null)
-      setConfirmDeleteId(null)
-      setSettingsOpen(false)
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [])
-
-  const handleSignOut = async () => {
+  const handleSignOut = useCallback(async () => {
     setUser(null)
     setWatches([])
+    setLoadState('idle')
+    setProfileWatchId(null)
     localStorage.removeItem('gemini_api_key') // left over from the Supabase version
     try { await signOut() } catch { /* local state already cleared */ }
-  }
+  }, [])
 
   const handleWatchAdded = useCallback((watch, targetList) => {
     setWatches(prev => [watch, ...prev])
-    if (targetList !== currentPage) setCurrentPage(targetList)
-  }, [currentPage])
+    changePage(targetList)
+    showToast(`${watch.brand} ${watch.model} added to your ${targetList}`)
+  }, [changePage, showToast])
 
   const handleWatchUpdated = useCallback(updated => {
     setWatches(prev => prev.map(w => w.id === updated.id ? updated : w))
   }, [])
 
-  const handleDeleteRequest = useCallback(id => {
-    setConfirmDeleteId(id)
-  }, [])
-
+  const handleDeleteRequest = useCallback(id => setConfirmDeleteId(id), [])
   const openAddModal = useCallback(() => setAddModalOpen(true), [])
+  const openSettings = useCallback(() => setSettingsOpen(true), [])
 
   const handleDeleteConfirm = useCallback(async () => {
     const id = confirmDeleteId
@@ -121,78 +139,95 @@ export default function App() {
     try {
       await deleteWatch(id)
     } catch (e) {
-      showToast('Delete failed: ' + e.message, 'error')
+      showToast(`Couldn’t remove the watch: ${e.message}`, 'error')
       return
     }
     removePhoto(removed?.image)
-    setWatches(prev => prev.filter(w => w.id !== id))
     setConfirmDeleteId(null)
-    if (profileWatchId === id) setProfileWatchId(null)
-    showToast('Removed from vault')
-  }, [confirmDeleteId, watches, profileWatchId, showToast])
+    setProfileWatchId(null)
+    setWatches(prev => prev.filter(w => w.id !== id))
+    showToast(removed ? `${removed.brand} ${removed.model} removed` : 'Watch removed')
+  }, [confirmDeleteId, watches, showToast])
+
+  const counts = useMemo(() => ({
+    collection: watches.filter(w => w.list === 'collection').length,
+    wishlist: watches.filter(w => w.list === 'wishlist').length,
+  }), [watches])
 
   const confirmWatch = watches.find(w => w.id === confirmDeleteId)
-  const watchCount = watches.filter(w => w.list === currentPage).length
+
+  if (!authChecked) return null // session check is near-instant; avoids flashing the sign-in screen
 
   return (
     <>
-      {authChecked && !user && <AuthScreen />}
+      {!user && <AuthScreen />}
 
       {user && (
         <>
+          <a className="skip-link" href="#main">Skip to content</a>
           <Header
             user={user}
             currentPage={currentPage}
-            watchCount={watchCount}
-            onPageChange={setCurrentPage}
+            counts={counts}
+            onPageChange={changePage}
             onAddClick={openAddModal}
-            onSettingsClick={() => setSettingsOpen(true)}
+            onSettingsClick={openSettings}
             onSignOut={handleSignOut}
           />
-          <main>
+          <main id="main" className="page" tabIndex={-1}>
             <Gallery
               watches={watches}
+              loading={loadState === 'loading' || loadState === 'idle'}
+              error={loadState === 'error'}
+              onRetry={retryLoad}
               currentPage={currentPage}
               onWatchClick={setProfileWatchId}
-              onDeleteClick={handleDeleteRequest}
               onAddClick={openAddModal}
             />
           </main>
+
+          {addModalOpen && (
+            <AddWatchModal
+              open
+              onClose={() => setAddModalOpen(false)}
+              currentPage={currentPage}
+              user={user}
+              onWatchAdded={handleWatchAdded}
+            />
+          )}
+
+          {profileWatchId && (
+            <ProfileModal
+              key={profileWatchId}
+              watchId={profileWatchId}
+              watches={watches}
+              onClose={() => setProfileWatchId(null)}
+              onDeleteRequest={handleDeleteRequest}
+              onWatchUpdated={handleWatchUpdated}
+              showToast={showToast}
+            />
+          )}
+
+          <SettingsModal
+            open={settingsOpen}
+            onClose={() => setSettingsOpen(false)}
+            user={user}
+            watches={watches}
+            setWatches={setWatches}
+            showToast={showToast}
+            theme={theme}
+            onThemeChange={setTheme}
+            onSignOut={handleSignOut}
+          />
+
+          <ConfirmModal
+            open={!!confirmDeleteId}
+            watchName={confirmWatch ? `${confirmWatch.brand} ${confirmWatch.model}` : ''}
+            onCancel={() => setConfirmDeleteId(null)}
+            onConfirm={handleDeleteConfirm}
+          />
         </>
       )}
-
-      <AddWatchModal
-        open={addModalOpen}
-        onClose={() => setAddModalOpen(false)}
-        currentPage={currentPage}
-        user={user}
-        onWatchAdded={handleWatchAdded}
-      />
-
-      <ProfileModal
-        watchId={profileWatchId}
-        watches={watches}
-        onClose={() => setProfileWatchId(null)}
-        onDeleteRequest={handleDeleteRequest}
-        onWatchUpdated={handleWatchUpdated}
-        showToast={showToast}
-      />
-
-      <SettingsModal
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        user={user}
-        watches={watches}
-        setWatches={setWatches}
-        showToast={showToast}
-      />
-
-      <ConfirmModal
-        open={!!confirmDeleteId}
-        watchName={confirmWatch ? `${confirmWatch.brand} ${confirmWatch.model}` : ''}
-        onCancel={() => setConfirmDeleteId(null)}
-        onConfirm={handleDeleteConfirm}
-      />
 
       <Toast msg={toast.msg} type={toast.type} visible={toast.visible} />
     </>

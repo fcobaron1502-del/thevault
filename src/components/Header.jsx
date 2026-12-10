@@ -1,47 +1,123 @@
-export default function Header({ user, currentPage, watchCount, onPageChange, onAddClick, onSettingsClick, onSignOut }) {
+import { useEffect, useRef, useState } from 'react'
+import { Watch, Heart, LayoutGrid, Plus, Settings, LogOut } from 'lucide-react'
+
+export function BrandMark() {
   return (
-    <header>
-      <div className="logo">
-        The Vault
-        <span>Watch Collection</span>
-      </div>
+    <span className="brand">
+      <span className="brand-mark" aria-hidden="true"><Watch size={18} strokeWidth={1.5} /></span>
+      <span className="brand-name">The Vault</span>
+    </span>
+  )
+}
 
-      <nav>
-        <button className={currentPage === 'collection' ? 'active' : ''} onClick={() => onPageChange('collection')}>
-          Collection
-        </button>
-        <button className={currentPage === 'wishlist' ? 'active' : ''} onClick={() => onPageChange('wishlist')}>
-          Wishlist
-        </button>
-      </nav>
+const PAGES = [
+  { id: 'collection', label: 'Collection', Icon: LayoutGrid },
+  { id: 'wishlist',   label: 'Wishlist',   Icon: Heart },
+]
 
-      <div className="header-actions">
-        {user && (
-          <div className="user-pill">
-            <strong>{user.email}</strong>
-            <button className="btn-signout" onClick={onSignOut}>Sign out</button>
+function AccountMenu({ email, onSettings, onSignOut }) {
+  const [open, setOpen] = useState(false)
+  const anchorRef = useRef(null)
+  const buttonRef = useRef(null)
+
+  useEffect(() => {
+    if (!open) return
+    function onDown(e) { if (!anchorRef.current?.contains(e.target)) setOpen(false) }
+    document.addEventListener('mousedown', onDown)
+    anchorRef.current?.querySelector('[role="menuitem"]')?.focus()
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [open])
+
+  function onKeyDown(e) {
+    if (e.key === 'Escape' && open) { e.stopPropagation(); setOpen(false); buttonRef.current?.focus() }
+    if (!open || !['ArrowDown', 'ArrowUp'].includes(e.key)) return
+    e.preventDefault()
+    const items = [...anchorRef.current.querySelectorAll('[role="menuitem"]')]
+    const i = items.indexOf(document.activeElement)
+    const next = e.key === 'ArrowDown' ? (i + 1) % items.length : (i - 1 + items.length) % items.length
+    items[next]?.focus()
+  }
+
+  function choose(fn) { setOpen(false); fn() }
+
+  return (
+    <div className="menu-anchor" ref={anchorRef} onKeyDown={onKeyDown}>
+      <button
+        ref={buttonRef}
+        type="button"
+        className="avatar-btn"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label="Account menu"
+        onClick={() => setOpen(v => !v)}
+      >
+        <span className="avatar" aria-hidden="true">{(email || '?').charAt(0)}</span>
+      </button>
+      {open && (
+        <div className="menu" role="menu" aria-label="Account">
+          <div className="menu-header">
+            <div className="helper">Signed in as</div>
+            <strong>{email}</strong>
           </div>
-        )}
+          <button type="button" role="menuitem" className="menu-item" onClick={() => choose(onSettings)}>
+            <Settings size={18} aria-hidden="true" /> Settings
+          </button>
+          <div className="menu-sep" role="separator" />
+          <button type="button" role="menuitem" className="menu-item" onClick={() => choose(onSignOut)}>
+            <LogOut size={18} aria-hidden="true" /> Sign out
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
 
-        <span className="count-badge">
-          <strong>{watchCount}</strong> {currentPage === 'collection' ? `piece${watchCount !== 1 ? 's' : ''}` : 'saved'}
-        </span>
+export default function Header({ user, currentPage, counts, onPageChange, onAddClick, onSettingsClick, onSignOut }) {
+  return (
+    <>
+      <header className="app-header">
+        <div className="app-header-inner">
+          <BrandMark />
 
-        <button className="btn-add" onClick={onAddClick}>
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
-          </svg>
-          Add Watch
-        </button>
+          <nav className="main-nav segmented" aria-label="Lists">
+            {PAGES.map(({ id, label }) => (
+              <button
+                key={id}
+                type="button"
+                className="segmented-option"
+                aria-current={currentPage === id ? 'page' : undefined}
+                onClick={() => onPageChange(id)}
+              >
+                {label}
+                <span className="count">{counts[id]}</span>
+              </button>
+            ))}
+          </nav>
 
-        <button className="icon-btn" onClick={onSettingsClick} title="Settings"
-          style={{ width:'36px', height:'36px', borderRadius:'1px', flexShrink:0 }}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <circle cx="12" cy="12" r="3"/>
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-          </svg>
-        </button>
-      </div>
-    </header>
+          <div className="header-actions">
+            <button type="button" className="btn btn-primary btn-add" onClick={onAddClick} aria-label="Add watch">
+              <Plus size={18} aria-hidden="true" />
+              <span className="add-label">Add watch</span>
+            </button>
+            <AccountMenu email={user?.email} onSettings={onSettingsClick} onSignOut={onSignOut} />
+          </div>
+        </div>
+      </header>
+
+      <nav className="bottom-nav" aria-label="Lists">
+        {PAGES.map(({ id, label, Icon }) => (
+          <button
+            key={id}
+            type="button"
+            className="bottom-nav-item"
+            aria-current={currentPage === id ? 'page' : undefined}
+            onClick={() => onPageChange(id)}
+          >
+            <Icon size={22} strokeWidth={currentPage === id ? 2 : 1.5} aria-hidden="true" />
+            {label} ({counts[id]})
+          </button>
+        ))}
+      </nav>
+    </>
   )
 }

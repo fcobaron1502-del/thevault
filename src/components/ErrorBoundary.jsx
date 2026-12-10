@@ -14,17 +14,14 @@ export default class ErrorBoundary extends Component {
   render() {
     if (!this.state.hasError) return this.props.children
     return (
-      <div style={{ display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', minHeight:'100vh', gap:'16px', textAlign:'center', padding:'24px' }}>
-        <div style={{ fontFamily:"'Cinzel',serif", fontSize:'14px', letterSpacing:'.3em', color:'var(--gold)', textTransform:'uppercase' }}>
-          Something went wrong
-        </div>
-        <p style={{ fontSize:'13px', color:'var(--text-dim)', maxWidth:'360px', lineHeight:'1.7' }}>
-          An unexpected error occurred. Your collection is safe — reload the page to continue.
-        </p>
-        <button className="btn-submit" style={{ flex:'none', padding:'10px 24px' }} onClick={() => window.location.reload()}>
-          Reload
+      <main className="fatal">
+        <div className="eyebrow">Something went wrong</div>
+        <h1>We hit an unexpected error</h1>
+        <p>Your collection is safe. Reload the page to continue.</p>
+        <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>
+          Reload page
         </button>
-      </div>
+      </main>
     )
   }
 }

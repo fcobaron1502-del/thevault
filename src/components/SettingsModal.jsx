@@ -1,14 +1,22 @@
 import { useState } from 'react'
+import { Sun, Moon, Monitor, Download, Upload, CircleAlert, CircleCheck, LogOut } from 'lucide-react'
+import Dialog from './ui/Dialog'
 import { listWatches, upsertWatch } from '../lib/db'
 import { uploadPhoto } from '../lib/photos'
 import { genId } from '../utils/imageUtils'
 
-export default function SettingsModal({ open, onClose, user, watches, setWatches, showToast }) {
-  const [importStatus, setImportStatus] = useState(null)
-  const [importing, setImporting]       = useState(false)
+const THEMES = [
+  { id: 'system', label: 'System', Icon: Monitor },
+  { id: 'light',  label: 'Light',  Icon: Sun },
+  { id: 'dark',   label: 'Dark',   Icon: Moon },
+]
+
+export default function SettingsModal({ open, onClose, user, watches, setWatches, showToast, theme, onThemeChange, onSignOut }) {
+  const [importStatus, setImportStatus] = useState(null) // { msg, type: 'progress' | 'ok' | 'error' }
+  const importing = importStatus?.type === 'progress'
 
   function exportWatches() {
-    if (!watches.length) { showToast('No watches to export', 'error'); return }
+    if (!watches.length) { showToast('There are no watches to export yet', 'error'); return }
     const blob = new Blob([JSON.stringify(watches, null, 2)], { type: 'application/json' })
     const url  = URL.createObjectURL(blob)
     const a    = document.createElement('a')
@@ -16,6 +24,7 @@ export default function SettingsModal({ open, onClose, user, watches, setWatches
     a.download = `vault-watches-${new Date().toISOString().slice(0, 10)}.json`
     a.click()
     URL.revokeObjectURL(url)
+    showToast(`Exported ${watches.length} watch${watches.length !== 1 ? 'es' : ''}`)
   }
 
   // Also imports exports from the Supabase version: inline data-URI photos are
@@ -25,21 +34,20 @@ export default function SettingsModal({ open, onClose, user, watches, setWatches
     const file  = input.files?.[0]
     input.value = '' // let the same file be picked again
     if (!file || importing || !user) return
-    setImportStatus({ msg: 'Reading file…', type: 'neutral' })
+    setImportStatus({ msg: 'Reading file…', type: 'progress' })
 
     let data
     try { data = JSON.parse(await file.text()) }
-    catch { setImportStatus({ msg: '❌ Invalid file — must be a .json export from The Vault.', type: 'error' }); return }
+    catch { setImportStatus({ msg: 'That file isn’t a Vault export. Choose a .json file exported from The Vault.', type: 'error' }); return }
 
     if (!Array.isArray(data) || !data.length) {
-      setImportStatus({ msg: '❌ No watches found in file.', type: 'error' }); return
+      setImportStatus({ msg: 'No watches were found in that file.', type: 'error' }); return
     }
 
-    setImporting(true)
     let imported = 0
     const failed = []
     for (const [i, w] of data.entries()) {
-      setImportStatus({ msg: `Importing ${i + 1} of ${data.length}…`, type: 'neutral' })
+      setImportStatus({ msg: `Importing ${i + 1} of ${data.length}…`, type: 'progress' })
       const row = {
         id:    w.id    || genId(),
         brand: w.brand || 'Unknown',
@@ -58,67 +66,83 @@ export default function SettingsModal({ open, onClose, user, watches, setWatches
         await upsertWatch(row)
         imported++
       } catch (err) {
-        failed.push(`${row.brand} ${row.model}: ${err.message}`)
+        failed.push(`${row.brand} ${row.model} (${err.message})`)
       }
     }
 
     try { setWatches(await listWatches()) } catch { /* the list refreshes on next sign-in */ }
-    setImporting(false)
 
     if (failed.length) {
-      setImportStatus({
-        msg: `Imported ${imported} of ${data.length}. Failed: ${failed.join(' · ')}`,
-        type: 'error',
-      })
+      setImportStatus({ msg: `Imported ${imported} of ${data.length}. These failed: ${failed.join('; ')}`, type: 'error' })
       return
     }
-    setImportStatus({ msg: `✓ Imported ${imported} watch${imported !== 1 ? 'es' : ''}.`, type: 'ok' })
-    setTimeout(onClose, 1500)
+    setImportStatus({ msg: `Imported ${imported} watch${imported !== 1 ? 'es' : ''}.`, type: 'ok' })
   }
 
   return (
-    <div className={`modal-backdrop${open ? ' open' : ''}`} onClick={e => { if (e.target === e.currentTarget) onClose() }}>
-      <div className="modal-add" style={{ maxWidth: '480px' }} role="dialog" aria-modal="true" aria-label="Settings">
-        <div className="modal-header">
-          <div>
-            <div className="modal-subtitle">Configuration</div>
-            <div className="modal-title" style={{ fontSize: '22px' }}>Settings</div>
+    <Dialog
+      open={open}
+      onClose={importing ? undefined : onClose}
+      size="md"
+      eyebrow="Preferences"
+      title="Settings"
+      footer={<button type="button" className="btn btn-primary" onClick={onClose} disabled={importing}>Done</button>}
+    >
+      <div className="dialog-body">
+        <section className="settings-section" aria-labelledby="set-appearance">
+          <h3 id="set-appearance">Appearance</h3>
+          <p>Follow your device, or keep The Vault light or dark.</p>
+          <div className="segmented segmented-full" role="radiogroup" aria-labelledby="set-appearance">
+            {THEMES.map(({ id, label, Icon }) => (
+              <button
+                key={id}
+                type="button"
+                role="radio"
+                className="segmented-option"
+                aria-checked={theme === id}
+                onClick={() => onThemeChange(id)}
+              >
+                <Icon size={16} aria-hidden="true" /> {label}
+              </button>
+            ))}
           </div>
-          <button className="close-btn" onClick={onClose}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
-            </svg>
-          </button>
-        </div>
+        </section>
 
-        <div className="modal-body">
-          <div style={{ fontFamily:"'Cinzel',serif", fontSize:'9px', letterSpacing:'.4em', color:'var(--gold)', textTransform:'uppercase', marginBottom:'14px' }}>
-            Data Migration
-          </div>
-          <div style={{ fontSize:'12px', color:'var(--text-dim)', lineHeight:'1.7', marginBottom:'14px' }}>
-            Export your watches to a JSON file, or import from a previous export
-            (including one from the old Supabase version of The Vault).
-          </div>
-
-          <div style={{ display:'flex', gap:'8px' }}>
-            <button className="btn-secondary" style={{ flex:1 }} onClick={exportWatches}>⬇ Export</button>
-            <label className="btn-secondary" style={{ flex:1, textAlign:'center', cursor: importing ? 'wait' : 'pointer', position:'relative', overflow:'hidden' }}>
-              {importing ? 'Importing…' : '⬆ Import'}
-              <input type="file" accept=".json" onChange={importWatches} disabled={importing} style={{ position:'absolute', inset:0, opacity:0, cursor:'pointer', fontSize:0 }} />
+        <section className="settings-section" aria-labelledby="set-data">
+          <h3 id="set-data">Backup and import</h3>
+          <p>Download your watches as a JSON file, or restore from one. Exports from the old version of The Vault work too.</p>
+          <div className="button-row">
+            <button type="button" className="btn btn-secondary" onClick={exportWatches} disabled={importing}>
+              <Download size={18} aria-hidden="true" /> Export
+            </button>
+            <label className={`btn btn-secondary file-btn${importing ? ' is-disabled' : ''}`} aria-disabled={importing || undefined}>
+              {importing ? <span className="spinner" aria-hidden="true" /> : <Upload size={18} aria-hidden="true" />}
+              {importing ? 'Importing…' : 'Import'}
+              <input type="file" accept=".json,application/json" onChange={importWatches} disabled={importing} aria-label="Import from a JSON file" />
             </label>
           </div>
-
           {importStatus && (
-            <div className={`auth-status status-${importStatus.type}`} style={{ marginTop:'10px', display:'block' }}>
-              {importStatus.msg}
+            <div
+              className={`alert ${importStatus.type === 'error' ? 'alert-error' : 'alert-info'}`}
+              role={importStatus.type === 'error' ? 'alert' : 'status'}
+              style={{ marginTop: 'var(--space-4)', marginBottom: 0 }}
+            >
+              {importStatus.type === 'error' && <CircleAlert size={18} aria-hidden="true" />}
+              {importStatus.type === 'ok' && <CircleCheck size={18} aria-hidden="true" />}
+              {importStatus.type === 'progress' && <span className="spinner" aria-hidden="true" style={{ marginTop: 2 }} />}
+              <span style={{ overflowWrap: 'anywhere' }}>{importStatus.msg}</span>
             </div>
           )}
+        </section>
 
-          <div className="modal-footer" style={{ marginTop: '16px' }}>
-            <button className="btn-submit" style={{ flex:1, justifyContent:'center' }} onClick={onClose}>Close</button>
-          </div>
-        </div>
+        <section className="settings-section" aria-labelledby="set-account">
+          <h3 id="set-account">Account</h3>
+          <p>Signed in as <strong style={{ color: 'var(--text)', overflowWrap: 'anywhere' }}>{user?.email}</strong></p>
+          <button type="button" className="btn btn-danger-ghost" onClick={() => { onClose(); onSignOut() }} disabled={importing}>
+            <LogOut size={18} aria-hidden="true" /> Sign out
+          </button>
+        </section>
       </div>
-    </div>
+    </Dialog>
   )
 }
