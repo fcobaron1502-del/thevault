@@ -893,7 +893,8 @@ button:disabled { cursor: not-allowed; }
   .dialog-footer .btn { flex: 1; }
   .dialog-footer .spacer { display: none; }
 
-  .detail { grid-template-columns: 1fr; overflow-y: auto; }
+  /* One column stacks as plain blocks: as a grid row, the photo collapsed to 0 and covered the text */
+  .detail { display: block; overflow-y: auto; }
   .detail-media { min-height: 0; aspect-ratio: 1; }
   .detail-info { min-height: auto; }
   .detail-scroll { overflow: visible; padding: var(--space-5); }
