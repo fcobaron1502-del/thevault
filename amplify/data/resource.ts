@@ -6,6 +6,11 @@ const schema = a.schema({
   // row-level-security policy: each user can only see and change their own rows.
   Watch: a
     .model({
+      // Declared so the client can choose the id (imports keep theirs, so a re-import
+      // updates instead of duplicating). The field rule on `owner` makes the owner rule
+      // list each field it covers, and the implicit id isn't listed: creates that pass
+      // an id fail "Unauthorized on [id]" unless id is declared here.
+      id: a.id().required(),
       brand: a.string().required(),
       model: a.string().required(),
       ref: a.string(),
