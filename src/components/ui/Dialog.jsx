@@ -3,26 +3,42 @@ import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-let openCount = 0
+const stack = [] // open dialogs, topmost last
+
+// Each open dialog owns a history entry, so the phone's back button or gesture
+// closes the top dialog instead of leaving the app.
+window.addEventListener('popstate', e => {
+  const top = stack.at(-1)
+  if (top && top.id !== e.state?.dialog) {
+    // Keep the entry until the dialog really closes: it may be busy, or ask about unsaved changes first.
+    window.history.pushState({ dialog: top.id }, '')
+    ;(top.back.current || top.close.current)?.()
+  } else if (e.state?.dialog && !stack.some(d => d.id === e.state.dialog)) {
+    window.history.back() // left behind by a dialog that closed while a page change sat on top of it
+  }
+})
 
 /**
  * Accessible modal: moves focus in on open, keeps Tab inside, closes on Escape
- * (only the topmost dialog reacts) and returns focus to the opener on close.
- * Becomes a bottom sheet on small screens (see .dialog in index.css).
+ * or the back button (only the topmost dialog reacts) and returns focus to the
+ * opener on close. Becomes a bottom sheet on small screens (see .dialog in index.css).
  */
 export default function Dialog({
-  open, onClose, size = 'md', title, eyebrow, label, role = 'dialog',
+  open, onClose, onBack, size = 'md', title, eyebrow, label, role = 'dialog',
   children, footer, hideHeader = false, initialFocusRef, className = '',
 }) {
   const panelRef = useRef(null)
   const titleId = useId()
   const onCloseRef = useRef(onClose)
-  useEffect(() => { onCloseRef.current = onClose })
+  const onBackRef = useRef(onBack) // the back button runs this instead of onClose, e.g. to go back a step
+  useEffect(() => { onCloseRef.current = onClose; onBackRef.current = onBack })
 
   useEffect(() => {
     if (!open) return
     const opener = document.activeElement
-    openCount++
+    const entry = { id: titleId, close: onCloseRef, back: onBackRef }
+    stack.push(entry)
+    window.history.pushState({ dialog: titleId }, '')
     document.body.classList.add('scroll-locked')
 
     const target = initialFocusRef?.current || panelRef.current?.querySelector('[data-autofocus]')
@@ -30,8 +46,9 @@ export default function Dialog({
     target?.focus({ preventScroll: true })
 
     return () => {
-      openCount--
-      if (openCount === 0) document.body.classList.remove('scroll-locked')
+      stack.splice(stack.indexOf(entry), 1)
+      if (!stack.length) document.body.classList.remove('scroll-locked')
+      if (window.history.state?.dialog === titleId) window.history.back() // closed in the app: drop its entry
       if (opener && typeof opener.focus === 'function' && document.contains(opener)) opener.focus({ preventScroll: true })
     }
   }, [open]) // eslint-disable-line react-hooks/exhaustive-deps

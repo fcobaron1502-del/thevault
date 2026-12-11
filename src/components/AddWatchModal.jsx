@@ -117,6 +117,8 @@ export default function AddWatchModal({ open, onClose, currentPage, user, onWatc
     })
   }
 
+  const backToSearch = () => { setMode('search'); setSaveError('') }
+
   const setField = (k, v) => {
     setManual(m => ({ ...m, [k]: v }))
     if (manualErrors[k] && v.trim()) setManualErrors(errs => ({ ...errs, [k]: undefined }))
@@ -139,7 +141,7 @@ export default function AddWatchModal({ open, onClose, currentPage, user, onWatc
   } else if (mode === 'preview') {
     footer = (
       <>
-        <button key="back" type="button" className="btn btn-ghost" onClick={() => { setMode('search'); setSaveError('') }} disabled={busy}>
+        <button key="back" type="button" className="btn btn-ghost" onClick={backToSearch} disabled={busy}>
           <ArrowLeft size={18} aria-hidden="true" /> Search again
         </button>
         <span className="spacer" />
@@ -151,7 +153,7 @@ export default function AddWatchModal({ open, onClose, currentPage, user, onWatc
   } else {
     footer = (
       <>
-        <button key="back" type="button" className="btn btn-ghost" onClick={() => { setMode('search'); setSaveError('') }} disabled={busy}>
+        <button key="back" type="button" className="btn btn-ghost" onClick={backToSearch} disabled={busy}>
           <ArrowLeft size={18} aria-hidden="true" /> Back
         </button>
         <span className="spacer" />
@@ -163,7 +165,7 @@ export default function AddWatchModal({ open, onClose, currentPage, user, onWatc
   }
 
   return (
-    <Dialog open={open} onClose={onClose} size="md" eyebrow="New watch" title={title} footer={footer} initialFocusRef={queryRef}>
+    <Dialog open={open} onClose={onClose} onBack={mode === 'search' || busy ? undefined : backToSearch} size="md" eyebrow="New watch" title={title} footer={footer} initialFocusRef={queryRef}>
       <div className="dialog-body">
         {saveError && (
           <div className="alert alert-error" role="alert"><CircleAlert size={18} aria-hidden="true" />{saveError}</div>
