@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import {
-  X, Camera, Upload, Link, Trash2, Pencil, Sparkles, RefreshCw, Check, Watch, CircleAlert, ArrowRight,
+  X, Camera, Upload, Link, Trash2, Pencil, Sparkles, RefreshCw, Check, Watch, CircleAlert, ArrowRight, ClipboardPaste,
 } from 'lucide-react'
 import Dialog from './ui/Dialog'
 import { searchWatchDataGrounded, normalizeSpecs } from '../lib/gemini'
@@ -32,7 +32,7 @@ function toDraft(watch) {
   }
 }
 
-function PhotoMenu({ hasImage, onUpload, onUrl, onRemove }) {
+function PhotoMenu({ hasImage, onUpload, onPaste, onUrl, onRemove }) {
   const [open, setOpen] = useState(false)
   const [urlMode, setUrlMode] = useState(false)
   const [url, setUrl] = useState('')
@@ -64,6 +64,11 @@ function PhotoMenu({ hasImage, onUpload, onUrl, onRemove }) {
                 <Upload size={18} aria-hidden="true" /> Upload from device
                 <input type="file" accept="image/*" onChange={e => { close(); onUpload(e) }} aria-label="Upload from device" />
               </label>
+              {navigator.clipboard?.read && (
+                <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); onPaste() }}>
+                  <ClipboardPaste size={18} aria-hidden="true" /> Paste photo
+                </button>
+              )}
               <button type="button" role="menuitem" className="menu-item" onClick={() => setUrlMode(true)}>
                 <Link size={18} aria-hidden="true" /> Use an image URL
               </button>
@@ -111,6 +116,17 @@ export default function ProfileModal({ watchId, watches, onClose, onDeleteReques
   useEffect(() => {
     if (watch && !watch.specs) fetchSpecs()
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Ctrl+V / Cmd+V with a copied photo sets it, unless you're typing in a field.
+  useEffect(() => {
+    function onPaste(e) {
+      if (editing || busy || e.target.closest?.('input, textarea')) return
+      const file = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith('image/'))
+      if (file) { e.preventDefault(); savePhoto(file) }
+    }
+    document.addEventListener('paste', onPaste)
+    return () => document.removeEventListener('paste', onPaste)
+  }) // re-bound each render, so it always sees the current watch
 
   if (!watch) return null
 
@@ -209,11 +225,7 @@ export default function ProfileModal({ watchId, watches, onClose, onDeleteReques
     }
   }
 
-  async function handleFileUpload(e) {
-    const file = e.target.files?.[0]
-    e.target.value = ''
-    if (!file) return
-    if (!file.type.startsWith('image/')) { showToast('That file isn’t an image. Choose a JPG, PNG or HEIC photo.', 'error'); return }
+  async function savePhoto(file) {
     setBusy('photo')
     try {
       const path = await uploadPhoto(watch.id, await compressImage(file))
@@ -222,6 +234,27 @@ export default function ProfileModal({ watchId, watches, onClose, onDeleteReques
       showToast(`Upload failed: ${err.message}`, 'error')
     }
     setBusy(null)
+  }
+
+  function handleFileUpload(e) {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    if (!file.type.startsWith('image/')) { showToast('That file isn’t an image. Choose a JPG, PNG or HEIC photo.', 'error'); return }
+    savePhoto(file)
+  }
+
+  // A photo copied in another app or browser tab (long-press, Copy).
+  async function pastePhoto() {
+    try {
+      for (const item of await navigator.clipboard.read()) {
+        const type = item.types.find(t => t.startsWith('image/'))
+        if (type) { await savePhoto(await item.getType(type)); return }
+      }
+      showToast('No photo copied yet. Long-press a photo on a website, tap Copy, then try again.', 'error')
+    } catch {
+      showToast('Couldn’t read the copied photo. Allow pasting when your browser asks, then try again.', 'error')
+    }
   }
 
   const specs = watch.specs || {}
@@ -252,6 +285,7 @@ export default function ProfileModal({ watchId, watches, onClose, onDeleteReques
               <PhotoMenu
                 hasImage={Boolean(watch.image)}
                 onUpload={handleFileUpload}
+                onPaste={pastePhoto}
                 onUrl={url => setImage(url)}
                 onRemove={() => setImage('')}
               />
