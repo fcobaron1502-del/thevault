@@ -15,5 +15,8 @@ const backend = defineBackend({
 // role instead of the signed-in one, and the gemini role has no permissions, so
 // members lose access to their own photos. Membership is only needed for the
 // AI search check, which reads the group from the user pool token, not from
-// IAM. Without a role, members keep the signed-in role and its per-user S3 rules.
-backend.auth.resources.groups['gemini'].cfnUserGroup.roleArn = undefined;
+// IAM. Point the group at the signed-in role so members keep its per-user S3
+// rules. (Removing RoleArn from the template doesn't work: Cognito keeps the
+// group's old role when the property is omitted.)
+const { authenticatedUserIamRole, groups } = backend.auth.resources;
+groups['gemini'].cfnUserGroup.roleArn = authenticatedUserIamRole.roleArn;
