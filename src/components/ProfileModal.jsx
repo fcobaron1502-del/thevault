@@ -107,9 +107,6 @@ export default function ProfileModal({ watchId, watches, onClose, onDeleteReques
   const [busy, setBusy] = useState(null) // 'photo' | 'save' | 'move' | null
   const [confirmDiscard, setConfirmDiscard] = useState(false)
 
-  const latest = useRef(watch)
-  useEffect(() => { latest.current = watch })
-
   // Older rows (and some imports) have no specs yet: fetch them once on open.
   useEffect(() => {
     if (watch && !watch.specs) fetchSpecs()
@@ -117,12 +114,12 @@ export default function ProfileModal({ watchId, watches, onClose, onDeleteReques
 
   if (!watch) return null
 
+  // Each save sends only the fields it changes, so a slow save can't undo a newer one.
   async function fetchSpecs() {
-    const w = latest.current
     setSpecsState('loading'); setSpecsError('')
     try {
-      const data = await searchWatchDataGrounded(`${w.brand} ${w.model} ${w.ref || ''}`.trim())
-      onWatchUpdated(await updateWatch({ ...latest.current, specs: normalizeSpecs(data) }))
+      const data = await searchWatchDataGrounded(`${watch.brand} ${watch.model} ${watch.ref || ''}`.trim())
+      onWatchUpdated(await updateWatch({ id: watch.id, specs: normalizeSpecs(data) }))
       setSpecsState('loaded')
     } catch (err) {
       setSpecsError(err.message || 'Couldn’t fetch specifications.')
@@ -131,10 +128,10 @@ export default function ProfileModal({ watchId, watches, onClose, onDeleteReques
   }
 
   async function saveNotes() {
-    if (notes === (latest.current.notes || '')) return true
+    if (notes === (watch.notes || '')) return true
     setNotesStatus('saving')
     try {
-      onWatchUpdated(await updateWatch({ ...latest.current, notes }))
+      onWatchUpdated(await updateWatch({ id: watch.id, notes }))
       setNotesStatus('saved')
       return true
     } catch (err) {
@@ -175,7 +172,7 @@ export default function ProfileModal({ watchId, watches, onClose, onDeleteReques
     }
     try {
       onWatchUpdated(await updateWatch({
-        ...watch,
+        id: watch.id,
         brand: draft.brand.trim(), model: draft.model.trim(),
         ref: draft.ref.trim(), year: draft.year.trim(), dial: specs.dial === '—' ? '' : specs.dial,
         specs,
@@ -192,7 +189,7 @@ export default function ProfileModal({ watchId, watches, onClose, onDeleteReques
   async function moveToCollection() {
     setBusy('move')
     try {
-      onWatchUpdated(await updateWatch({ ...watch, notes, list: 'collection' }))
+      onWatchUpdated(await updateWatch({ id: watch.id, notes, list: 'collection' }))
       showToast(`${watch.brand} ${watch.model} moved to your collection`)
       onClose()
     } catch (err) {
@@ -204,7 +201,7 @@ export default function ProfileModal({ watchId, watches, onClose, onDeleteReques
   async function setImage(image) {
     const old = watch.image
     try {
-      onWatchUpdated(await updateWatch({ ...watch, image }))
+      onWatchUpdated(await updateWatch({ id: watch.id, image }))
       if (old !== image) removePhoto(old)
       showToast(image ? 'Photo updated' : 'Photo removed')
     } catch (err) {

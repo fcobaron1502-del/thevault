@@ -114,7 +114,6 @@ export default function App() {
     setWatches([])
     setLoadState('idle')
     setProfileWatchId(null)
-    localStorage.removeItem('gemini_api_key') // left over from the Supabase version
     try { await signOut() } catch { /* local state already cleared */ }
   }, [])
 
@@ -164,7 +163,8 @@ export default function App() {
 
       {user && (
         <>
-          <a className="skip-link" href="#main">Skip to content</a>
+          {/* Focus without changing the URL hash, which picks the list. */}
+          <a className="skip-link" href="#main" onClick={e => { e.preventDefault(); document.getElementById('main')?.focus() }}>Skip to content</a>
           <Header
             user={user}
             currentPage={currentPage}

@@ -45,11 +45,11 @@ export default function AuthScreen() {
       case 'DONE':
         return
       case 'CONFIRM_SIGN_UP':
-        await resendSignUpCode({ username: email })
-        goToCode('confirmSignUp', `Confirm your email first. We sent a new code to ${email}.`)
+        await resendSignUpCode({ username: email.trim() })
+        goToCode('confirmSignUp', `Confirm your email first. We sent a new code to ${email.trim()}.`)
         return
       case 'CONFIRM_SIGN_IN_WITH_EMAIL_CODE':
-        goToCode('otp', `We sent a 6-digit code to ${email}.`)
+        goToCode('otp', `We sent a 6-digit code to ${email.trim()}.`)
         return
       default:
         setErrors({ form: `This sign-in step isn’t supported yet (${nextStep.signInStep}).` })
